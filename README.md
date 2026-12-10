@@ -1,87 +1,74 @@
 # RidgeOps
 
-RidgeOps fits ridge regression and linear discriminative correlation filters on device tensors. It exposes the same Python API on CUDA and Ascend NPU through PyTorch and the Ascend Extension for PyTorch. The CPU path runs the same public API for development. This first version composes tensor operations provided by the backend.
+RidgeOps is a native accelerator library for batched linear correlation tracking and rolling multi-target ridge regression. C and C++ applications pass contiguous device buffers through a [shared C header](include/ridgeops/ridgeops.h). Link the backend for the device that owns those buffers. The compiled libraries run independently of Python and PyTorch.
 
-## Install
+| Backend | Implementation | Verification |
+| --- | --- | --- |
+| CUDA | CUDA C++ kernels, batched cuFFT and CUDA linear algebra libraries | Built and exercised on an RTX 4090 |
+| CANN | AscendCL host code and Ascend C device kernels, float32 | Experimental. SDK build and validation on Ascend hardware pending |
 
-Use Python 3.10 or later and a PyTorch build compatible with your machine. For NVIDIA, select a CUDA build from the [PyTorch installation page](https://pytorch.org/get-started/locally/). From the project directory, with the intended environment active, run:
+## Build for NVIDIA
 
-```console
-python -m pip install -e ".[test]"
-```
-
-For Ascend, first install the driver, CANN, and the matching torch and torch-npu versions on a supported Linux host. One published combination is CANN 9.2.0, torch 2.14.0 and torch-npu 2.14.0. Use the release's hardware and Python compatibility tables. Enable the installed CANN environment in the shell before starting Python. [Ascend compatibility table](https://github.com/Ascend/pytorch/blob/master/COMPATIBILITY.en.md)
-
-## Rolling factor exposures
-
-Supply an aligned, finite panel. Each row of `X` contains a day's factor returns, and the matching row of `Y` contains the returns for all assets. Every asset uses the same dates, uniform observation weights and penalty. Group assets that share an observation mask or align the data before calling. Intercepts are fitted separately and excluded from the penalty. The objective uses the **sum** of squared residuals plus `alpha` times the sum of squared slope coefficients.
-
-```python
-import torch
-from ridgeops import resolve_device, ridge_fit, rolling_ridge
-
-device = resolve_device("cuda")  # use "npu:0" on Ascend
-X = torch.randn(260, 20, device=device)
-Y = torch.randn(260, 3000, device=device)
-B, intercept = ridge_fit(X[:252], Y[:252], alpha=1.0)
-next_day = X[252] @ B + intercept
-
-coefficients, intercepts = rolling_ridge(X, Y, window=252, alpha=1.0)
-# coefficients[i] has shape [20,3000] and uses rows i through i+251.
-# 260 observations produce 9 complete windows and intercepts of shape [9,3000].
-```
-
-`alpha=0` requests ordinary least squares for a numerically full-column-rank design. Positive penalties support correlated or redundant predictors. The rolling path shares work across target columns and adjacent windows. All output tensors reside on the input device. Materializing every coefficient requires storage proportional to windows × factors × targets. For a long backtest, process chunks with a window-minus-one row overlap.
-
-## Tracking from BGR frames
-
-The migrated core consumes independent single-channel search patches. For a BGR `uint8` frame with shape `[height,width,3]`, the crop helper reproduces the original grayscale weights and replicates edge pixels. Coordinates are top-left `(x,y)`, and the default patch size is 128 rows by 64 columns.
-
-```python
-import torch
-from ridgeops import LinearDCF, extract_bgr_patches
-
-# first_frame and next_frame are uint8 BGR tensors on the selected device.
-origins = torch.tensor([[30, 50], [190, 80]], device=first_frame.device)
-model = LinearDCF.fit(extract_bgr_patches(first_frame, origins))
-found = model.localize(extract_bgr_patches(next_frame, origins))
-next_origins = origins + found.displacement.round().to(origins.dtype)
-aligned = extract_bgr_patches(next_frame, next_origins)
-model = model.update(aligned, learning_rate=0.25)
-```
-
-`found.displacement` holds `(dx,dy)` per patch. The filter learns a centered Gaussian target using linear correlation. It updates the appearance spectrum and dual coefficients separately. Localization uses a normalized inverse transform, so multiplying a response by the patch area recovers the legacy cuFFT score scale. The caller controls track identity, initialization by a detector, reassociation and the decision to update after an occlusion.
-
-CPU and CUDA use batched real FFTs and a Cholesky solver. The NPU implementation uses float32 real-valued matrix multiplications for a separable DFT and symmetric elimination for the regression solve. The DFT costs O(HW(H+W)) operations per crop and is intended for small patches. Ridge input and solver status checks synchronize scalar flags with the host. Inputs, models, coefficients and response maps stay on the chosen device.
-
-The implementation was reconstructed from the archived `MOT_KCF_GPU/src/PD/Tracking/kcftracker.cpp` and `kcftracker.cu` in the knowledge project's `data/kcf_tx1_impl_code/` snapshot. Only the numerical tracking path and patch extraction are migrated. The original Caffe application, models, buffers and detector association are outside the library.
-
-## Verify and time a workload
-
-The tests select a backend explicitly and use independent numerical references. In an activated PowerShell environment:
-
-```powershell
-$env:RIDGEOPS_DEVICE = "cpu"
-python -m unittest discover -s tests -v
-$env:RIDGEOPS_DEVICE = "cuda"
-python -m unittest discover -s tests -v
-python -m ridgeops.bench --device cuda --days 272 --window 252 --factors 20 --assets 3000
-```
-
-On a configured Ascend host, use the following command with a torch-npu version that supports strict CPU fallback control:
+Install CMake 3.22 or newer, the CUDA Toolkit and a supported host compiler. These commands target an RTX 4090 (compute capability 8.9). Adjust `CMAKE_CUDA_ARCHITECTURES` for your deployment.
 
 ```sh
-TORCH_NPU_FALLBACK_CPU_DISABLE=1 RIDGEOPS_DEVICE=npu:0 python -m unittest discover -s tests -v
-TORCH_NPU_FALLBACK_CPU_DISABLE=1 python -m ridgeops.bench --device npu:0
+cmake -S . -B build/cuda -DRIDGEOPS_BACKEND=CUDA -DCMAKE_CUDA_ARCHITECTURES=89 -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cuda --config Release --parallel
+ctest --test-dir build/cuda -C Release --output-on-failure
+cmake --install build/cuda --config Release --prefix build/install
 ```
 
-The benchmark reports synchronized wall time on a deterministic, device-resident float32 panel and compares coefficients against individual per-window refits. Timing includes result materialization. Data generation and host transfers occur outside the measured region. Use `--device cpu` for a CPU comparison on the same input.
+Link your application against `ridgeops_cuda`. The install step places the public header in `include/ridgeops` and the shared library in the platform library or binary directory. Keep the CUDA runtime, cuFFT, cuBLAS and cuSOLVER libraries available to the loader.
 
-Tested locally on 2026-12-10 with Windows, Python 3.14.3, torch 2.14.1+cu130 and an RTX 4090 (driver 610.88). On a synthetic 272-day panel with 252-day windows, 20 factors and 3,000 targets, five warmed repetitions gave these median times for all 21 fits:
+## Build for Ascend
 
-| Device | Individual refits | Rolling | Maximum absolute slope difference vs. refits |
-| --- | ---: | ---: | ---: |
-| CPU, 4 PyTorch threads | 35.91 ms | 5.73 ms | 7.76e-6 |
-| RTX 4090 | 23.01 ms | 1.45 ms | 3.71e-6 |
+On a Linux host with the CANN developer toolkit and Ascend C compiler installed, source the toolkit environment and set the SoC to the installed device. The example below uses Ascend 910B1:
 
-The regression tests also compare with a float64 augmented least-squares reference. The DCF tests compare with an explicit regression over circularly shifted samples. CPU and CUDA were exercised on this machine. Ascend hardware validation is pending. On a supported host, enable [strict TorchNPU fallback checking](https://www.hiascend.com/document/detail/en/Pytorch/2620/apiref/ENV/docs/en/api/environment_variable/op_execution/TORCH_NPU_FALLBACK_CPU_DISABLE.md) as shown above.
+```sh
+cmake -S . -B build/cann -DRIDGEOPS_BACKEND=CANN -DSOC_VERSION=Ascend910B1 -DASCEND_CANN_PACKAGE_PATH="$ASCEND_HOME_PATH" -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cann --parallel
+ctest --test-dir build/cann --output-on-failure
+cmake --install build/cann --prefix build/install-cann
+```
+
+Link against `ridgeops_cann`, initialize AscendCL and pass an explicit `aclrtStream`. This backend uses a separable DFT for small patches and float32 elimination for the regression solve. Its Ascend C kernels are built by the toolkit's `ascendc_library` macro. The [same C test](tests/native/smoke.c) exercises the CANN library when this backend is selected. [CANN kernel build and launch guide](https://www.hiascend.com/en-sg/document/detail/en/CANNCommunityEdition/920/programug/Ascendcopdevg/docs/en/guide/programming_guide/appendix/kernel_direct_call_from_sample.md)
+
+## Use the native operators
+
+For tracking, create one handle per batch geometry. Call `ro_dcf_update` with aligned patches to initialize it. Use `ro_dcf_localize` to get a response map, a peak score and a displacement in pixels for each target. Once the caller has aligned the new patches, an update with rate 0.25 reproduces the legacy learning rate. An optional device mask freezes individual targets during an occlusion.
+
+```c
+#include <ridgeops/ridgeops.h>
+
+/* first and next each point to batch * 128 * 64 float32 values on the device.
+   response has that same shape. peak has batch values and xy has 2 * batch. */
+ro_status track_pair(void* stream, int batch, const float* first, const float* next,
+                     float* response, float* peak, float* xy) {
+    ro_dcf* model = 0;
+    ro_status status = ro_dcf_create(&model, batch, 128, 64, 1e-4f, stream);
+    if (status != RO_OK) return status;
+    status = ro_dcf_update(model, first, 1.0f, 0);
+    if (status == RO_OK)
+        status = ro_dcf_localize(model, next, 1, response, peak, xy);
+    ro_status cleanup = ro_dcf_destroy(model);
+    return status == RO_OK ? cleanup : status;
+}
+```
+
+The CUDA port retains the legacy contiguous spectrum per target, the 2D `cufftPlanMany` batch, centered Gaussian training target, linear correlation, and separate updates of the appearance and coefficient spectra. Peak extraction stays on the device. Responses use a normalized inverse transform. Multiply scores by the patch area to recover the archived cuFFT amplitude convention. `ro_extract_bgr` crops grayscale patches from a BGR frame with replicated borders.
+
+For regression, call `ro_ridge` with `X[rows,features]` and `Y[rows,targets]`. Each fit shares its design matrix across targets. Set `window=rows` for a static fit, or supply a shorter window for a rolling fit. An output panel with `n = rows-window+1` windows has coefficients of shape `[n,features,targets]` and intercepts of shape `[n,targets]`. All observations must be finite and aligned. The intercept is optional and unpenalized. The regularizer is applied to the summed squared error. Zero penalty requests ordinary least squares and requires numerical full column rank. Return codes distinguish invalid arguments, numerical errors and backend failures.
+
+The CUDA solver accumulates shared window statistics in double precision for both float32 and float64 inputs. It rebuilds the first window in each group of 32 with cuBLAS, adds and removes outer products for subsequent windows, and factors the regularized Gram matrices with batched cuSOLVER Cholesky. Each window shares one factorization across all target columns.
+
+The caller creates the device context and stream, supplies output buffers, and owns their lifetime. Calls complete synchronously on the supplied stream. A standalone [C application](tests/native/smoke.c) allocates device memory, crops an image, trains a filter, recovers a known displacement and fits two rolling regressions.
+
+## Python reference and numerical checks
+
+The [Python reference](docs/python-reference.md) remains available through the existing `ridgeops` package. Its historical benchmark numbers measure the PyTorch implementation. The optional [parity suite](tests/native/parity.py) passes device pointers to the C library and compares its outputs with the CPU reference. With the reference package installed, run the CUDA suite against the shared library from your build:
+
+```powershell
+python tests/native/parity.py --device cuda --library build/cuda/Release/ridgeops_cuda.dll
+```
+
+For a single-configuration Linux build use `build/cuda/libridgeops_cuda.so`. CTest only requires the native toolchain and hardware.
