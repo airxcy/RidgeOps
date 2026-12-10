@@ -1,5 +1,7 @@
 # RidgeOps
 
+[简体中文](README.zh-CN.md)
+
 RidgeOps is a native accelerator library for batched linear correlation tracking and rolling multi-target ridge regression. C and C++ applications pass contiguous device buffers through a [shared C header](include/ridgeops.h). Link the backend for the device that owns those buffers. The compiled libraries run independently of Python and PyTorch.
 
 | Backend | Implementation | Verification |
