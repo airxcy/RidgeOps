@@ -1,6 +1,6 @@
 # RidgeOps
 
-RidgeOps is a native accelerator library for batched linear correlation tracking and rolling multi-target ridge regression. C and C++ applications pass contiguous device buffers through a [shared C header](include/ridgeops/ridgeops.h). Link the backend for the device that owns those buffers. The compiled libraries run independently of Python and PyTorch.
+RidgeOps is a native accelerator library for batched linear correlation tracking and rolling multi-target ridge regression. C and C++ applications pass contiguous device buffers through a [shared C header](include/ridgeops.h). Link the backend for the device that owns those buffers. The compiled libraries run independently of Python and PyTorch.
 
 | Backend | Implementation | Verification |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ ctest --test-dir build/cuda -C Release --output-on-failure
 cmake --install build/cuda --config Release --prefix build/install
 ```
 
-Link your application against `ridgeops_cuda`. The install step places the public header in `include/ridgeops` and the shared library in the platform library or binary directory. Keep the CUDA runtime, cuFFT, cuBLAS and cuSOLVER libraries available to the loader.
+Link your application against `ridgeops_cuda`. The install step places the public header in `include/` and the shared library in the platform library or binary directory. Keep the CUDA runtime, cuFFT, cuBLAS and cuSOLVER libraries available to the loader.
 
 ## Build for Ascend
 
@@ -38,7 +38,7 @@ Link against `ridgeops_cann`, initialize AscendCL and pass an explicit `aclrtStr
 For tracking, create one handle per batch geometry. Call `ro_dcf_update` with aligned patches to initialize it. Use `ro_dcf_localize` to get a response map, a peak score and a displacement in pixels for each target. Once the caller has aligned the new patches, an update with rate 0.25 reproduces the legacy learning rate. An optional device mask freezes individual targets during an occlusion.
 
 ```c
-#include <ridgeops/ridgeops.h>
+#include <ridgeops.h>
 
 /* first and next each point to batch * 128 * 64 float32 values on the device.
    response has that same shape. peak has batch values and xy has 2 * batch. */

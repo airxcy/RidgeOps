@@ -1,4 +1,4 @@
-#include "ridgeops/ridgeops.h"
+#include <ridgeops.h>
 #include <acl/acl.h>
 #include "aclrtlaunch_ro_crop.h"
 #include "aclrtlaunch_ro_dft.h"

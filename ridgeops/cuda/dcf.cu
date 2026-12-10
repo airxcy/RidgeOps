@@ -1,4 +1,4 @@
-#include "ridgeops/ridgeops.h"
+#include <ridgeops.h>
 
 #include <cuda_runtime.h>
 #include <cufft.h>

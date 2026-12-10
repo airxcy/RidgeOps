@@ -14,4 +14,5 @@ dependencies = ["torch>=2.5"]
 test = ["numpy>=1.24"]
 
 [tool.setuptools]
+package-dir = {"" = "ridgeops/python"}
 packages = ["ridgeops"]

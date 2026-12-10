@@ -1,5 +1,5 @@
 /* Exercise the installed C ABI with allocations from the accelerator runtime. */
-#include "ridgeops/ridgeops.h"
+#include <ridgeops.h>
 
 #include <math.h>
 #include <stdio.h>

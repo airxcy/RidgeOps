@@ -1,6 +1,6 @@
 # RidgeOps Python reference
 
-The Python reference fits ridge regression and linear discriminative correlation filters on device tensors. It preserves the original Python API and supplies a CPU comparison for the native C ABI. All benchmark figures on this page refer to the PyTorch implementation. [Native library](../README.md)
+The [Python reference](../ridgeops/python/ridgeops) fits ridge regression and linear discriminative correlation filters on device tensors. It preserves the original Python API and supplies a CPU comparison for the native C ABI. All benchmark figures on this page refer to the PyTorch implementation. [Native library](../README.md)
 
 ## Install
 
